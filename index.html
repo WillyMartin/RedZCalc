@@ -4,12 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>RedZ Calc — Калькулятор себестоимости производства</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" type="image/png" href="images/logo/logo-RedZ.png" />
+  <link rel="stylesheet" href="css/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">RZ</span>
+      <img class="logo" src="images/logo/logo-RedZ-white.png" alt="RedZ Calc" />
       <div>
         <h1>RedZ Calc</h1>
         <p class="subtitle">Калькулятор себестоимости производства · RedZ RP</p>
@@ -19,13 +20,15 @@
       <button class="tab active" data-view="calc">Калькулятор</button>
       <button class="tab" data-view="professions">Профессии</button>
       <button class="tab" data-view="recipes">Рецепты</button>
-      <button class="tab" data-view="items">Материалы</button>
+      <button class="tab" data-view="items">Ресурсы</button>
       <button class="tab" data-view="settings">Настройки</button>
     </nav>
     <div class="topbar-actions">
       <button class="btn ghost" id="btnExport" title="Экспорт в JSON">Экспорт</button>
       <label class="btn ghost" for="fileImport" title="Импорт из JSON">Импорт</label>
       <input type="file" id="fileImport" accept="application/json,.json" hidden />
+      <button class="btn ghost" id="btnFileData" title="Хранить данные в файле">Файл данных</button>
+      <button class="btn ghost" id="btnFileDisconnect" title="Отключить файл — данные хранятся в браузере" hidden>Отключить</button>
     </div>
   </header>
 
@@ -61,29 +64,40 @@
 
         <div class="card calc-result">
           <h2>Результат</h2>
-          <div class="result-grid">
-            <div class="stat"><span class="stat-label">Себестоимость ресурсов за цикл</span><span class="stat-value" id="resResCycleCost">—</span></div>
-            <div class="stat"><span class="stat-label">Стоимость работы за цикл</span><span class="stat-value" id="resWorkCycleCost">—</span></div>
-            <div class="stat"><span class="stat-label">Себестоимость 1 шт.</span><span class="stat-value big" id="resUnitCost">—</span></div>
-            <div class="stat"><span class="stat-label">Цена продажи (с маржой)</span><span class="stat-value accent big" id="resSellPrice">—</span></div>
-            <div class="stat"><span class="stat-label">Стоимость за цикл крафта</span><span class="stat-value" id="resCycleCost">—</span></div>
-            <div class="stat"><span class="stat-label">Выручка за цикл</span><span class="stat-value" id="resRevenue">—</span></div>
-            <div class="stat"><span class="stat-label">Прибыль за цикл</span><span class="stat-value accent" id="resProfit">—</span></div>
-            <div class="stat"><span class="stat-label">Итоговая прибыль</span><span class="stat-value accent big" id="resTotalProfit">—</span></div>
-            <div class="stat"><span class="stat-label">Маржа</span><span class="stat-value" id="resMargin">—</span></div>
-            <div class="stat"><span class="stat-label">Время крафта</span><span class="stat-value" id="resCraftTime">—</span></div>
-            <div class="stat"><span class="stat-label">Прибыль в секунду</span><span class="stat-value accent" id="resProfitPerSec">—</span></div>
-            <div class="stat"><span class="stat-label">Затраты на работу</span><span class="stat-value" id="resLaborCost">—</span></div>
-            <div class="stat"><span class="stat-label">Чистая прибыль</span><span class="stat-value accent big" id="resNetProfit">—</span></div>
+          <div class="result-split">
+            <section class="result-part">
+              <h3 class="result-part-title">Вход</h3>
+              <div class="stat"><span class="stat-label">Себестоимость ресурсов за цикл</span><span class="stat-value" id="resResCycleCost">—</span></div>
+              <div class="stat"><span class="stat-label">Стоимость работы за цикл</span><span class="stat-value" id="resWorkCycleCost">—</span></div>
+            </section>
+            <section class="result-part">
+              <h3 class="result-part-title">Выход</h3>
+              <div class="stat"><span class="stat-label">Количество продукции</span><span class="stat-value" id="resOutputQty">—</span></div>
+              <div class="stat"><span class="stat-label">Время крафта</span><span class="stat-value" id="resCraftTime">—</span></div>
+            </section>
+          </div>
+          <div class="result-price">
+            <span class="stat-label">Цена продажи 1 шт.</span>
+            <span class="stat-value accent big" id="resSellPrice">—</span>
           </div>
           <p class="margin-note" id="marginNote"></p>
         </div>
 
         <div class="card calc-breakdown">
-          <h2>Расклад по материалам</h2>
+          <h2>Расклад по ресурсам</h2>
           <table class="table" id="breakdownTable">
             <thead>
-              <tr><th>Материал</th><th class="num">Кол-во (за цикл)</th><th class="num">Цена за шт.</th><th class="num">Стоимость</th></tr>
+              <tr><th>Ресурс</th><th class="num">Кол-во (за цикл)</th><th class="num">Цена за шт.</th><th class="num">Стоимость</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+
+        <div class="card calc-breakdown">
+          <h2>Расклад по ресурсам за все циклы крафта</h2>
+          <table class="table" id="breakdownTotalTable">
+            <thead>
+              <tr><th>Ресурс</th><th class="num">Кол-во (за все циклы)</th><th class="num">Цена за шт.</th><th class="num">Стоимость</th></tr>
             </thead>
             <tbody></tbody>
           </table>
@@ -113,7 +127,7 @@
           <button class="btn primary" id="btnAddRecipe">+ Добавить рецепт</button>
         </div>
         <table class="table" id="recipeTable">
-          <thead><tr><th>Название</th><th>Профессия</th><th>Материалы</th><th class="num">Крафт</th><th class="num">Себестоимость</th><th class="num">Цена продажи</th><th></th></tr></thead>
+          <thead><tr><th>Название</th><th>Профессия</th><th>Ресурсы</th><th class="num">Крафт</th><th class="num">Себестоимость</th><th class="num">Цена продажи</th><th></th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
@@ -123,8 +137,8 @@
     <section class="view" id="view-items">
       <div class="card">
         <div class="card-head">
-          <h2>Материалы</h2>
-          <button class="btn primary" id="btnAddItem">+ Добавить материал</button>
+          <h2>Ресурсы</h2>
+          <button class="btn primary" id="btnAddItem">+ Добавить ресурс</button>
         </div>
         <table class="table" id="itemTable">
           <thead><tr><th>Название</th><th>Ед. изм.</th><th class="num">Цена закупки, $</th><th></th></tr></thead>
@@ -174,7 +188,7 @@
 
   <dialog id="dlgItem">
     <form id="frmItem" method="dialog">
-      <h3 id="dlgItemTitle">Материал</h3>
+      <h3 id="dlgItemTitle">Ресурс</h3>
       <input type="hidden" name="id" />
       <label class="field-label">Название</label>
       <input type="text" name="name" required maxlength="60" />
@@ -227,15 +241,15 @@
           <input type="number" name="craftTimeSec" min="0" step="any" placeholder="не задано" />
         </div>
       </div>
-      <label class="field-label">Материалы за 1 цикл крафта</label>
+      <label class="field-label">Ресурсы за 1 цикл крафта</label>
       <table class="table editor-table">
-        <thead><tr><th>Материал</th><th class="num">Кол-во</th><th></th></tr></thead>
+        <thead><tr><th>Ресурс</th><th class="num">Кол-во</th><th></th></tr></thead>
         <tbody id="recipeIngBody"></tbody>
       </table>
       <div class="row-add">
         <select id="newIngItem"></select>
         <input type="number" id="newIngQty" min="0.01" step="any" placeholder="Кол-во" />
-        <button type="button" class="btn primary" id="btnAddIng">Добавить материал</button>
+        <button type="button" class="btn primary" id="btnAddIng">Добавить ресурс</button>
       </div>
       <div class="dlg-actions">
         <button value="cancel" formnovalidate class="btn ghost">Отмена</button>

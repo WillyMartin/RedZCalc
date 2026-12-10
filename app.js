@@ -1,6 +1,7 @@
 /* ===== RedZ Calc — калькулятор себестоимости производства (RedZ RP) ===== */
 
-const STORAGE_KEY = "redzcalc.data.v1";
+const STORAGE_KEY = "redzcalc.data.v2";
+const LEGACY_STORAGE_KEY = "redzcalc.data.v1";
 
 const DEFAULT_SETTINGS = { currencyName: "$", currencyPos: "prefix", targetMargin: 30, workRatePerSec: 0 };
 
@@ -22,16 +23,214 @@ function loadData() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return withSettings(JSON.parse(raw));
   } catch (_) { /* повреждённые данные — используем дефолт */ }
+
+  // миграция v1 → v2: все рецепты и профессии удалены,
+  // ресурсы и настройки сохраняются
+  try {
+    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (legacy) {
+      const migrated = withSettings(JSON.parse(legacy));
+      migrated.professions = [];
+      migrated.recipes = [];
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+      return migrated;
+    }
+  } catch (_) { /* повреждённое сохранение v1 — используем дефолт */ }
+
   return withSettings(seedData());
 }
 
 function saveData() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  queueFileWrite(); // зеркальная запись в подключённый файл (если есть)
 }
 
 function uid() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
+
+/* ---------- Файл данных (File System Access API) ---------- */
+/*
+ * Файл — источник истины, localStorage — fallback и зеркало.
+ * Handle выбранного файла хранится в IndexedDB (в localStorage handles не хранятся),
+ * поэтому picker показывается только при первом подключении.
+ */
+
+let fileHandle = null; // FileSystemFileHandle или null
+let fileWriteChain = Promise.resolve(); // последовательная запись, чтобы createWritable не пересекались
+
+const DATA_FILE_NAME = "redzcalc-data.json";
+const FILE_PICKER_TYPES = [{ description: "JSON", accept: { "application/json": [".json"] } }];
+
+/* --- IndexedDB: хранение handle --- */
+
+let idbPromise = null;
+
+function idbOpen() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("redzcalc", 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains("handles")) db.createObjectStore("handles");
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function idb() {
+  return (idbPromise ||= idbOpen());
+}
+
+async function idbGetHandle() {
+  const db = await idb();
+  return new Promise((resolve) => {
+    const req = db.transaction("handles", "readonly").objectStore("handles").get("dataFile");
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => resolve(null);
+  });
+}
+
+async function idbSetHandle(handle) {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("handles", "readwrite");
+    tx.objectStore("handles").put(handle, "dataFile");
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function idbClearHandle() {
+  const db = await idb();
+  return new Promise((resolve) => {
+    const tx = db.transaction("handles", "readwrite");
+    tx.objectStore("handles").delete("dataFile");
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => resolve(false);
+  });
+}
+
+/* --- Чтение и запись файла --- */
+
+// Результат: { ok, data } | { empty } | { invalid } | { access }
+async function readDataFile() {
+  let text;
+  try {
+    const file = await fileHandle.getFile();
+    text = await file.text();
+  } catch (_) {
+    return { access: true }; // файл недоступен (удалён, пропали права)
+  }
+  if (!text.trim()) return { empty: true };
+  try {
+    const parsed = JSON.parse(text);
+    if (!Array.isArray(parsed.items) || !Array.isArray(parsed.professions) || !Array.isArray(parsed.recipes)) {
+      return { invalid: true };
+    }
+    return { ok: true, data: withSettings(parsed) }; // settings проставятся при отсутствии
+  } catch (_) {
+    return { invalid: true };
+  }
+}
+
+async function writeDataFile(json) {
+  const writable = await fileHandle.createWritable();
+  await writable.write(json);
+  await writable.close();
+}
+
+// Зеркальная запись в файл при каждом сохранении (очередь — чтобы не пересекались)
+function queueFileWrite() {
+  if (!fileHandle) return;
+  const json = JSON.stringify(data);
+  fileWriteChain = fileWriteChain
+    .then(() => writeDataFile(json))
+    .catch(() => toast("Не удалось записать файл данных"));
+}
+
+/* --- Подключение / отключение файла --- */
+
+// Заменить данные содержимым файла; true — если данные отличались
+function adoptFileData(next, msg) {
+  if (JSON.stringify(next) === JSON.stringify(data)) return false;
+  data = next;
+  renderAll();
+  saveData(); // зеркало в localStorage и файл
+  if (msg) toast(msg);
+  return true;
+}
+
+async function connectFile() {
+  if (!("showSaveFilePicker" in window)) {
+    toast("Браузер не поддерживает хранение в файле — используйте Экспорт/Импорт");
+    return;
+  }
+  let handle;
+  try {
+    handle = await window.showSaveFilePicker({ suggestedName: DATA_FILE_NAME, types: FILE_PICKER_TYPES });
+  } catch (e) {
+    if (e && e.name === "AbortError") return; // выбор отменён в диалоге
+    toast("Не удалось открыть файл: " + ((e && e.message) || String(e)));
+    return;
+  }
+  fileHandle = handle;
+  await idbSetHandle(handle).catch(() => {});
+  updateFileUi();
+
+  const result = await readDataFile();
+  if (result.ok) {
+    const changed = adoptFileData(result.data, "Данные загружены из файла");
+    if (!changed) toast(`Файл подключён: ${handle.name}`);
+  } else {
+    // пустой, нераспознанный или нечитаемый файл — записываем в него текущие данные
+    try {
+      await writeDataFile(JSON.stringify(data));
+      toast(result.empty ? `Файл подключён: ${handle.name}` : `Файл подключён: ${handle.name}, записаны текущие данные`);
+    } catch (_) {
+      toast("Не удалось записать файл данных");
+    }
+  }
+}
+
+async function disconnectFile() {
+  fileHandle = null;
+  await idbClearHandle().catch(() => {});
+  updateFileUi();
+  toast("Файл отключён — данные хранятся в браузере");
+}
+
+/* --- Инициализация при загрузке --- */
+
+async function initFileStorage() {
+  const handle = await idbGetHandle().catch(() => null);
+  if (!handle) return;
+  fileHandle = handle;
+  updateFileUi();
+  const result = await readDataFile();
+  if (result.ok) {
+    adoptFileData(result.data, "Данные загружены из файла");
+  } else if (result.access) {
+    // файл удалён или пропали права — отключаемся, данные остаются в localStorage
+    fileHandle = null;
+    await idbClearHandle().catch(() => {});
+    updateFileUi();
+    toast("Файл данных недоступен — открыты данные из браузера");
+  }
+  // empty/invalid при старте: молча остаёмся на текущих данных
+}
+
+function updateFileUi() {
+  const btn = document.getElementById("btnFileData");
+  const offBtn = document.getElementById("btnFileDisconnect");
+  if (!btn || !offBtn) return;
+  btn.classList.toggle("file-connected", !!fileHandle);
+  btn.title = fileHandle ? `Подключён файл: ${fileHandle.name}` : "Хранить данные в файле";
+  offBtn.hidden = !fileHandle;
+}
+
+document.getElementById("btnFileData").addEventListener("click", connectFile);
+document.getElementById("btnFileDisconnect").addEventListener("click", disconnectFile);
 
 /* ---------- Начальные данные (демонстрационный набор) ---------- */
 
@@ -48,35 +247,8 @@ function seedData() {
     ["Кожура", "шт.", 45],
   ].map(([name, unit, price]) => ({ id: uid(), name, unit, price }));
 
-  const professions = [
-    { id: uid(), name: "Рыбак" },
-    { id: uid(), name: "Фермер" },
-    { id: uid(), name: "Добывщик" },
-  ];
-
-  const recipes = [
-    makeRecipe("Удочка (басод)", professions[0], items, [["Металл", 2], ["Стекольщак", 1]], 4500),
-    makeRecipe("Рыбный пирог", professions[0], items, [["Мука", 3], ["Рыба", 2]], 6800),
-    makeRecipe("Хлеб", professions[1], items, [["Мука", 4]], 2200),
-    makeRecipe("Печенье", professions[1], items, [["Мука", 2], ["Ягоды", 1]], 3100),
-    makeRecipe("Кожаный крафт-мешок", professions[2], items, [["Кожура", 6], ["Металл", 1]], 5400),
-  ];
-
-  return { items, professions, recipes };
-}
-
-function makeRecipe(name, profession, items, ingredients, sellPrice) {
-  const find = (n) => items.find((i) => i.name === n);
-  return {
-    id: uid(),
-    name,
-    professionId: profession.id,
-    sellPrice,
-    ingredients: ingredients.map(([itemName, qty]) => ({
-      itemId: find(itemName).id,
-      qty,
-    })),
-  };
+  // профессии и рецепты удалены (миграция v2) — старт без них
+  return { items, professions: [], recipes: [] };
 }
 
 /* ---------- Утилиты ---------- */
@@ -121,29 +293,49 @@ function profById(id) { return data.professions.find((p) => p.id === id); }
 
 /* ---------- Расчёт себестоимости ---------- */
 
-function recipeCost(recipe) {
+// Цена 1 единицы ингредиента: цена ресурса или себестоимость продукции рецепта
+// (рецепты могут использоваться как ингредиент других рецептов; защита от циклов через seen)
+function ingUnitPrice(ing, seen) {
+  if (ing.recipeId) {
+    const sub = data.recipes.find((r) => r.id === ing.recipeId);
+    if (!sub || seen.has(sub.id)) return 0;
+    const s = new Set(seen); s.add(sub.id);
+    const outQty = Math.max(0.01, parseFloat(sub.outputQty) || 1);
+    const craftTimeSec = Math.max(0, parseFloat(sub.craftTimeSec) || 0);
+    const laborPerCycle = craftTimeSec > 0 && getWorkRate() > 0 ? craftTimeSec * getWorkRate() : 0;
+    return (recipeCost(sub, s) + laborPerCycle) / outQty;
+  }
+  const item = itemById(ing.itemId);
+  return item ? item.price : 0;
+}
+
+function recipeCost(recipe, seen) {
+  const s = seen || new Set([recipe.id]);
   let cost = 0;
   for (const ing of recipe.ingredients) {
-    const item = itemById(ing.itemId);
-    if (!item) continue;
-    cost += item.price * ing.qty;
+    cost += ingUnitPrice(ing, s) * ing.qty;
   }
   return cost;
 }
 
-// Себестоимость 1 шт. = (материалы за цикл + работа за цикл) / выход за цикл
-function recipeBasePrice(recipe) {
+// Дефолтная цена продажи 1 шт. = (ресурсы за цикл × маржа + работа за цикл) / выход за цикл
+function calcDefaultSellPrice(recipe) {
+  const resCycleCost = recipeCost(recipe);
   const outputQty = Math.max(0.01, parseFloat(recipe.outputQty) || 1);
   const craftTimeSec = Math.max(0, parseFloat(recipe.craftTimeSec) || 0);
   const laborPerCycle = craftTimeSec * getWorkRate();
-  return (recipeCost(recipe) + laborPerCycle) / outputQty;
+  const m = getTargetMargin();
+  const resWithMargin = m !== null ? resCycleCost * (1 + m / 100) : resCycleCost;
+  return (resWithMargin + laborPerCycle) / outputQty;
 }
 
-// Дефолтная цена продажи: базовая цена + целевая маржа из настроек
-function calcDefaultSellPrice(recipe) {
-  const base = recipeBasePrice(recipe);
-  const m = getTargetMargin();
-  return m !== null ? base * (1 + m / 100) : base;
+// время в 24-часовом формате ЧЧ:ММ:СС
+function formatClock(sec) {
+  const s = Math.max(0, Math.round(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  return [h, m, ss].map((v) => String(v).padStart(2, "0")).join(":");
 }
 
 /* ---------- Переключение вкладок ---------- */
@@ -217,11 +409,14 @@ chkOverridePrice.addEventListener("change", () => {
 function recalc() {
   const recipe = currentRecipe();
   const tbody = document.querySelector("#breakdownTable tbody");
+  const tbodyTotal = document.querySelector("#breakdownTotalTable tbody");
 
   if (!recipe || !recipe.ingredients.length) {
-    ["resResCycleCost", "resWorkCycleCost", "resUnitCost", "resSellPrice", "resCycleCost", "resRevenue", "resProfit", "resTotalProfit", "resMargin", "resCraftTime", "resProfitPerSec", "resLaborCost", "resNetProfit"]
+    ["resResCycleCost", "resWorkCycleCost", "resSellPrice", "resOutputQty", "resCraftTime"]
       .forEach((id) => (document.getElementById(id).textContent = "—"));
-    tbody.innerHTML = '<tr><td colspan="4" class="muted">Выберите рецепт, чтобы увидеть расклад по материалам.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" class="muted">Выберите рецепт, чтобы увидеть расклад по ресурсам.</td></tr>';
+    tbodyTotal.innerHTML = '<tr><td colspan="4" class="muted">Выберите рецепт, чтобы увидеть расклад по ресурсам.</td></tr>';
+    document.getElementById("resOutputQty").textContent = "—";
     return;
   }
 
@@ -235,56 +430,65 @@ function recalc() {
 
   let unitCost = 0;
   const rows = [];
+  const rowsTotal = [];
+  const seen = new Set([recipe.id]);
   for (const ing of recipe.ingredients) {
-    const item = itemById(ing.itemId);
-    if (!item) continue;
-    const lineCost = item.price * ing.qty;
+    const sub = ing.recipeId ? data.recipes.find((r) => r.id === ing.recipeId) : null;
+    const item = !sub && itemById(ing.itemId);
+    if (!sub && !item) continue;
+    const name = sub ? `${sub.name} (рецепт)` : item.name;
+    const unit = sub ? "шт." : item.unit;
+    const pricePerUnit = ingUnitPrice(ing, seen);
+    const lineCost = pricePerUnit * ing.qty;
     unitCost += lineCost;
     rows.push(`<tr>
-      <td>${esc(item.name)}</td>
-      <td class="num">${fmt(ing.qty)} ${esc(item.unit)}</td>
-      <td class="num">${money(item.price)}</td>
+      <td>${esc(name)}</td>
+      <td class="num">${fmt(ing.qty)} ${esc(unit)}</td>
+      <td class="num">${money(pricePerUnit)}</td>
       <td class="num">${money(lineCost)}</td>
+    </tr>`);
+    // расклад за все циклы: количество и стоимость умножаются на число циклов
+    rowsTotal.push(`<tr>
+      <td>${esc(name)}</td>
+      <td class="num">${fmt(ing.qty * cycles)} ${esc(unit)}</td>
+      <td class="num">${money(pricePerUnit)}</td>
+      <td class="num">${money(lineCost * cycles)}</td>
     </tr>`);
   }
 
-  // себестоимость ресурсов за цикл (материалы расходуются один раз за цикл)
+  // Вход: себестоимость ресурсов за цикл (материалы расходуются один раз за цикл)
   const resCycleCostVal = unitCost;
   // стоимость работы за цикл: ставка × время крафта
   const workRate = getWorkRate();
   const laborPerCycle = craftTimeSec > 0 && workRate > 0 ? craftTimeSec * workRate : 0;
-  // себестоимость 1 шт. = (ресурсы за цикл + работа за цикл) / выход за цикл
-  const costPerUnit = (resCycleCostVal + laborPerCycle) / outputQty;
-
-  const cycleCost = unitCost * cycles; // материалы за все циклы
-  const revenue = sellPrice * outputQty * cycles;
-  const profit = revenue - cycleCost;
-  const margin = sellPrice > 0 ? (profit / revenue) * 100 : 0;
 
   document.getElementById("resResCycleCost").textContent = money(resCycleCostVal);
   document.getElementById("resWorkCycleCost").textContent = laborPerCycle > 0 ? money(laborPerCycle) : "—";
-  document.getElementById("resUnitCost").textContent = money(costPerUnit);
-  document.getElementById("resSellPrice").textContent = money(calcDefaultSellPrice(recipe));
 
-  // время крафта и прибыль в секунду
+  // Выход: количество продукции и время крафта за все циклы
+  document.getElementById("resOutputQty").textContent = fmt(outputQty * cycles) + " шт.";
   const totalTimeSec = craftTimeSec > 0 ? cycles * craftTimeSec : 0;
   document.getElementById("resCraftTime").textContent =
-    totalTimeSec > 0 ? fmt(totalTimeSec) + " сек" : "не задано";
-  // затраты на работу за все циклы
-  const laborCost = totalTimeSec > 0 && workRate > 0 ? totalTimeSec * workRate : 0;
-  document.getElementById("resLaborCost").textContent = laborCost > 0 ? money(laborCost) : "—";
-  document.getElementById("resNetProfit").textContent = money(profit - laborCost);
+    totalTimeSec > 0 ? fmt(totalTimeSec) + " сек — " + formatClock(totalTimeSec) : "не задано";
+
+  // Цена продажи 1 шт. = (ресурсы за цикл × маржа + работа за цикл) / выход за цикл
+  document.getElementById("resSellPrice").textContent = money(calcDefaultSellPrice(recipe));
+
+  // фактическая маржа текущей цены продажи — обратная формуле calcDefaultSellPrice
+  const margin = resCycleCostVal > 0
+    ? ((sellPrice * outputQty - laborPerCycle) / resCycleCostVal - 1) * 100
+    : null;
 
   // сравнение маржи с целевой
   const noteEl = document.getElementById("marginNote");
-  if (targetMargin !== null) {
+  if (targetMargin !== null && margin !== null) {
     const diff = margin - targetMargin;
     if (diff >= 0) {
       noteEl.className = "margin-note ok";
       noteEl.textContent = `Целевая маржа ${fmt(targetMargin)}% — достигнута (+${fmt(Math.round(diff * 10) / 10)} п.п.)`;
     } else {
-      // целевая цена: себестоимость 1 шт. с маржой сверху
-      const targetSellPrice = costPerUnit * (1 + targetMargin / 100);
+      // целевая цена по формуле панели результата
+      const targetSellPrice = calcDefaultSellPrice(recipe);
       noteEl.className = "margin-note warn";
       noteEl.textContent = `Целевая маржа ${fmt(targetMargin)}% — не достигнута (${fmt(Math.round(diff * 10) / 10)} п.п.). Цена продажи для целевой маржи: ${money(targetSellPrice)}`;
     }
@@ -293,13 +497,9 @@ function recalc() {
     noteEl.textContent = "";
   }
 
-  document.getElementById("resCycleCost").textContent = money(resCycleCostVal + laborPerCycle);
-  document.getElementById("resRevenue").textContent = money(revenue);
-  document.getElementById("resProfit").textContent = money(profit);
-  document.getElementById("resTotalProfit").textContent = money(profit); // profit за cycles
-  document.getElementById("resMargin").textContent = fmt(Math.round(margin * 10) / 10) + "%";
-
-  tbody.innerHTML = rows.length ? rows.join("") : '<tr><td colspan="4" class="muted">В рецепте пока нет материалов.</td></tr>';
+  const emptyMsg = '<tr><td colspan="4" class="muted">В рецепте пока нет ресурсов.</td></tr>';
+  tbody.innerHTML = rows.length ? rows.join("") : emptyMsg;
+  tbodyTotal.innerHTML = rowsTotal.length ? rowsTotal.join("") : emptyMsg;
 }
 
 /* ================= ПРОФЕССИИ ================= */
@@ -384,7 +584,7 @@ const frmItem = document.getElementById("frmItem");
 function renderItems() {
   const tbody = document.querySelector("#itemTable tbody");
   if (!data.items.length) {
-    tbody.innerHTML = '<tr><td colspan="4" class="muted">Материалов пока нет.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" class="muted">Ресурсов пока нет.</td></tr>';
     return;
   }
   tbody.innerHTML = [...data.items]
@@ -414,7 +614,7 @@ function openItemDialog(id) {
   frmItem.elements.name.value = item ? item.name : "";
   frmItem.elements.unit.value = item ? item.unit : "шт.";
   frmItem.elements.price.value = item ? item.price : "";
-  document.getElementById("dlgItemTitle").textContent = item ? "Изменить материал" : "Новый материал";
+  document.getElementById("dlgItemTitle").textContent = item ? "Изменить ресурс" : "Новый ресурс";
   dlgItem.showModal();
 }
 
@@ -422,14 +622,14 @@ function deleteItem(id) {
   const i = itemById(id);
   const usedIn = data.recipes.filter((r) =>
     r.ingredients.some((ing) => ing.itemId === id));
-  let msg = `Удалить материал «${i.name}»?`;
+  let msg = `Удалить ресурс «${i.name}»?`;
   if (usedIn.length) msg += `\nОн используется в рецептах: ${usedIn.length}. В этих рецептах он будет пропущен.`;
   const ok = window.confirm(msg);
   if (!ok) return;
   data.items = data.items.filter((x) => x.id !== id);
   saveData();
   renderAll();
-  toast("Материал удалён");
+  toast("Ресурс удалён");
 }
 
 document.getElementById("btnAddItem").addEventListener("click", () => openItemDialog(null));
@@ -445,7 +645,7 @@ dlgItem.addEventListener("close", () => {
   else data.items.push({ id: uid(), ...payload });
   saveData();
   renderAll();
-  toast("Материал сохранён");
+  toast("Ресурс сохранён");
 });
 
 /* ================= РЕЦЕПТЫ ================= */
@@ -466,13 +666,15 @@ function renderRecipes() {
     const prof = profById(r.professionId);
     const cost = recipeCost(r);
     const chips = r.ingredients.map((ing) => {
-      const item = itemById(ing.itemId);
-      return item ? `<span class="chip">${esc(item.name)} × ${fmt(ing.qty)}</span>` : "";
+      const sub = ing.recipeId ? data.recipes.find((x) => x.id === ing.recipeId) : null;
+      const item = !sub && itemById(ing.itemId);
+      if (sub) return `<button type="button" class="chip" title="Изменить рецепт" data-ing-recipe="${sub.id}">${esc(sub.name)} × ${fmt(ing.qty)}</button>`;
+      return item ? `<button type="button" class="chip" title="Изменить ресурс" data-ing-item="${item.id}">${esc(item.name)} × ${fmt(ing.qty)}</button>` : "";
     }).join("");
     return `<tr>
       <td>${esc(r.name)}</td>
       <td class="muted">${prof ? esc(prof.name) : "—"}</td>
-      <td>${chips || '<span class="muted">нет материалов</span>'}</td>
+      <td>${chips || '<span class="muted">нет ресурсов</span>'}</td>
       <td class="num muted">${fmt(r.outputQty ?? 1)} шт.${parseFloat(r.craftTimeSec) > 0 ? ` · ${fmt(parseFloat(r.craftTimeSec))} сек` : ""}</td>
       <td class="num">${money(cost)}</td>
       <td class="num">${money(r.sellPrice)}</td>
@@ -489,11 +691,21 @@ document.getElementById("recipeTable").addEventListener("click", (e) => {
   const delBtn = e.target.closest("[data-del]");
   if (editBtn) openRecipeDialog(editBtn.dataset.edit);
   if (delBtn) deleteRecipe(delBtn.dataset.del);
+  // клик по чипу ингредиента — открыть его редактор
+  const ingItem = e.target.closest("[data-ing-item]");
+  const ingRecipe = e.target.closest("[data-ing-recipe]");
+  if (ingItem) openItemDialog(ingItem.dataset.ingItem);
+  if (ingRecipe) openRecipeDialog(ingRecipe.dataset.ingRecipe);
 });
 
 function deleteRecipe(id) {
   const r = data.recipes.find((x) => x.id === id);
-  if (!window.confirm(`Удалить рецепт «${r.name}»?`)) return;
+  let msg = `Удалить рецепт «${r.name}»?`;
+  // используется ли продукция рецепта как ингредиент в других рецептах
+  const usedIn = data.recipes.filter((x) =>
+    x.ingredients.some((ing) => ing.recipeId === id));
+  if (usedIn.length) msg += `\nОн используется как ингредиент в рецептах: ${usedIn.length}. В этих рецептах он будет пропущен.`;
+  if (!window.confirm(msg)) return;
   data.recipes = data.recipes.filter((x) => x.id !== id);
   saveData();
   renderAll();
@@ -521,8 +733,16 @@ function openRecipeDialog(id) {
     .join("");
   frmRecipe.elements.professionId.value = r ? (r.professionId || data.professions[0]?.id) : (data.professions[0]?.id ?? "");
 
-  // список материалов для добавления
-  newIngItem.innerHTML = data.items.map((i) => `<option value="${i.id}">${esc(i.name)}</option>`).join("");
+  // список ресурсов и рецептов для добавления в ингредиенты
+  newIngItem.innerHTML =
+    '<optgroup label="Ресурсы">' +
+      data.items.map((i) => `<option value="item:${i.id}">${esc(i.name)}</option>`).join("") +
+    "</optgroup>" +
+    '<optgroup label="Рецепты (продукция)">' +
+      data.recipes
+        .filter((x) => x.id !== editingRecipeId) // не давать выбрать собственный рецепт
+        .map((r) => `<option value="recipe:${r.id}">${esc(r.name)}</option>`).join("") +
+    "</optgroup>";
 
   draftIngredients = r ? r.ingredients.map((x) => ({ ...x })) : [];
   // новый рецепт — цена продажи автозаполняется формулой, пока пользователь не введёт свою
@@ -536,14 +756,16 @@ function openRecipeDialog(id) {
 function renderDraftIngredients() {
   recipeIngBody.innerHTML = draftIngredients.length
     ? draftIngredients.map((ing, idx) => {
-        const item = itemById(ing.itemId);
+        const sub = ing.recipeId ? data.recipes.find((r) => r.id === ing.recipeId) : null;
+        const item = !sub && itemById(ing.itemId);
+        const label = sub ? `${esc(sub.name)} (рецепт)` : item ? esc(item.name) : '<span class="muted">?</span>';
         return `<tr>
-          <td>${item ? esc(item.name) : '<span class="muted">?</span>'}</td>
+          <td>${label}</td>
           <td><input type="number" step="any" min="0.01" value="${ing.qty}" data-qty="${idx}" /></td>
           <td><button type="button" class="btn icon" data-rm="${idx}">×</button></td>
         </tr>`;
       }).join("")
-    : '<tr><td colspan="3" class="muted">Добавьте материалы кнопкой ниже.</td></tr>';
+    : '<tr><td colspan="3" class="muted">Добавьте ресурсы кнопкой ниже.</td></tr>';
 
   // автообновление цены продажи по формуле (материалы + работа + маржа)
   if (priceAuto) fillDraftPrice();
@@ -570,10 +792,11 @@ recipeIngBody.addEventListener("click", (e) => {
 });
 
 document.getElementById("btnAddIng").addEventListener("click", () => {
-  const itemId = newIngItem.value;
+  const [kind, id] = String(newIngItem.value).split(":");
   const qty = parseFloat(newIngQty.value);
-  if (!itemId || !(qty > 0)) { toast("Выберите материал и укажите количество"); return; }
-  draftIngredients.push({ itemId, qty });
+  if (!id || !(qty > 0)) { toast("Выберите ресурс или рецепт и укажите количество"); return; }
+  // ресурс: {itemId}; продукция рецепта: {recipeId}
+  draftIngredients.push(kind === "recipe" ? { recipeId: id, qty } : { itemId: id, qty });
   newIngQty.value = "";
   renderDraftIngredients();
 });
@@ -739,3 +962,4 @@ function renderAll() {
 }
 
 renderAll();
+initFileStorage(); // асинхронно читаем подключённый файл данных (если есть)

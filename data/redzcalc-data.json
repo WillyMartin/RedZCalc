@@ -1,0 +1,115 @@
+{
+  "items": [
+    {
+      "id": "mxgax6h876ngy",
+      "name": "Хлопок",
+      "unit": "шт.",
+      "price": 4
+    },
+    {
+      "id": "mxgjmua7h9wcw",
+      "name": "Обрывки кожи старого мира",
+      "unit": "шт.",
+      "price": 10
+    }
+  ],
+  "professions": [
+    {
+      "id": "mxg07ve70q0v5",
+      "name": "Портной"
+    },
+    {
+      "id": "mxgjf4rjzy7ro",
+      "name": "Кузнец"
+    }
+  ],
+  "recipes": [
+    {
+      "id": "mxgdddzwe5tf8",
+      "name": "Нитки",
+      "sellPrice": 2,
+      "professionId": "mxg07ve70q0v5",
+      "ingredients": [
+        {
+          "itemId": "mxgax6h876ngy",
+          "qty": 3
+        }
+      ],
+      "outputQty": 10,
+      "craftTimeSec": 6
+    },
+    {
+      "id": "mxgj2hvvpmdjg",
+      "name": "Тряпки",
+      "sellPrice": 8,
+      "professionId": "mxg07ve70q0v5",
+      "ingredients": [
+        {
+          "recipeId": "mxgdddzwe5tf8",
+          "qty": 1
+        }
+      ],
+      "outputQty": 1,
+      "craftTimeSec": 5
+    },
+    {
+      "id": "mxgjenkb5fb59",
+      "name": "Ткань",
+      "sellPrice": 22.88,
+      "professionId": "mxg07ve70q0v5",
+      "ingredients": [
+        {
+          "recipeId": "mxgj2hvvpmdjg",
+          "qty": 1
+        },
+        {
+          "recipeId": "mxgdddzwe5tf8",
+          "qty": 6
+        },
+        {
+          "recipeId": "mxgjfratzek20",
+          "qty": 1
+        }
+      ],
+      "outputQty": 1,
+      "craftTimeSec": 9
+    },
+    {
+      "id": "mxgjfratzek20",
+      "name": "Иголка",
+      "sellPrice": 2,
+      "professionId": "mxgjf4rjzy7ro",
+      "ingredients": [],
+      "outputQty": 1,
+      "craftTimeSec": null
+    },
+    {
+      "id": "mxgjny9p9lt1v",
+      "name": "Кожа старого мира",
+      "sellPrice": 20,
+      "professionId": "mxg07ve70q0v5",
+      "ingredients": [
+        {
+          "itemId": "mxgjmua7h9wcw",
+          "qty": 1
+        },
+        {
+          "recipeId": "mxgdddzwe5tf8",
+          "qty": 1
+        },
+        {
+          "recipeId": "mxgjfratzek20",
+          "qty": 1
+        }
+      ],
+      "outputQty": 1,
+      "craftTimeSec": 6
+    }
+  ],
+  "settings": {
+    "currencyName": "зуб.",
+    "currencyPos": "suffix",
+    "targetMargin": 30,
+    "workRatePerSec": 1
+  }
+}
