@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RedZ Calc — Калькулятор себестоимости производства</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">RZ</span>
+      <div>
+        <h1>RedZ Calc</h1>
+        <p class="subtitle">Калькулятор себестоимости производства · RedZ RP</p>
+      </div>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-view="calc">Калькулятор</button>
+      <button class="tab" data-view="professions">Профессии</button>
+      <button class="tab" data-view="recipes">Рецепты</button>
+      <button class="tab" data-view="items">Материалы</button>
+      <button class="tab" data-view="settings">Настройки</button>
+    </nav>
+    <div class="topbar-actions">
+      <button class="btn ghost" id="btnExport" title="Экспорт в JSON">Экспорт</button>
+      <label class="btn ghost" for="fileImport" title="Импорт из JSON">Импорт</label>
+      <input type="file" id="fileImport" accept="application/json,.json" hidden />
+    </div>
+  </header>
+
+  <main id="views">
+    <!-- ===== Калькулятор ===== -->
+    <section class="view active" id="view-calc">
+      <div class="calc-grid">
+        <div class="card calc-controls">
+          <h2>Параметры расчёта</h2>
+
+          <label class="field-label">Профессия</label>
+          <select id="selProfession"></select>
+
+          <label class="field-label">Рецепт</label>
+          <select id="selRecipe"></select>
+
+          <div class="row-2">
+            <div>
+              <label class="field-label">Количество циклов крафта</label>
+              <input type="number" id="inpCycles" min="1" step="1" value="10" />
+            </div>
+            <div>
+              <label class="field-label" id="lblCalcSellPrice">Цена продажи 1 шт., $</label>
+              <input type="number" id="inpSellPrice" min="0" step="any" />
+            </div>
+          </div>
+
+          <label class="field-label checkbox-label">
+            <input type="checkbox" id="chkOverridePrice" />
+            Своя цена продажи (перекрывает цену в рецепте)
+          </label>
+        </div>
+
+        <div class="card calc-result">
+          <h2>Результат</h2>
+          <div class="result-grid">
+            <div class="stat"><span class="stat-label">Себестоимость ресурсов за цикл</span><span class="stat-value" id="resResCycleCost">—</span></div>
+            <div class="stat"><span class="stat-label">Стоимость работы за цикл</span><span class="stat-value" id="resWorkCycleCost">—</span></div>
+            <div class="stat"><span class="stat-label">Себестоимость 1 шт.</span><span class="stat-value big" id="resUnitCost">—</span></div>
+            <div class="stat"><span class="stat-label">Цена продажи (с маржой)</span><span class="stat-value accent big" id="resSellPrice">—</span></div>
+            <div class="stat"><span class="stat-label">Стоимость за цикл крафта</span><span class="stat-value" id="resCycleCost">—</span></div>
+            <div class="stat"><span class="stat-label">Выручка за цикл</span><span class="stat-value" id="resRevenue">—</span></div>
+            <div class="stat"><span class="stat-label">Прибыль за цикл</span><span class="stat-value accent" id="resProfit">—</span></div>
+            <div class="stat"><span class="stat-label">Итоговая прибыль</span><span class="stat-value accent big" id="resTotalProfit">—</span></div>
+            <div class="stat"><span class="stat-label">Маржа</span><span class="stat-value" id="resMargin">—</span></div>
+            <div class="stat"><span class="stat-label">Время крафта</span><span class="stat-value" id="resCraftTime">—</span></div>
+            <div class="stat"><span class="stat-label">Прибыль в секунду</span><span class="stat-value accent" id="resProfitPerSec">—</span></div>
+            <div class="stat"><span class="stat-label">Затраты на работу</span><span class="stat-value" id="resLaborCost">—</span></div>
+            <div class="stat"><span class="stat-label">Чистая прибыль</span><span class="stat-value accent big" id="resNetProfit">—</span></div>
+          </div>
+          <p class="margin-note" id="marginNote"></p>
+        </div>
+
+        <div class="card calc-breakdown">
+          <h2>Расклад по материалам</h2>
+          <table class="table" id="breakdownTable">
+            <thead>
+              <tr><th>Материал</th><th class="num">Кол-во (за цикл)</th><th class="num">Цена за шт.</th><th class="num">Стоимость</th></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== Профессии ===== -->
+    <section class="view" id="view-professions">
+      <div class="card">
+        <div class="card-head">
+          <h2>Профессии</h2>
+          <button class="btn primary" id="btnAddProfession">+ Добавить профессию</button>
+        </div>
+        <table class="table" id="profTable">
+          <thead><tr><th>Название</th><th class="num">Рецептов</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ===== Рецепты ===== -->
+    <section class="view" id="view-recipes">
+      <div class="card">
+        <div class="card-head">
+          <h2>Рецепты</h2>
+          <button class="btn primary" id="btnAddRecipe">+ Добавить рецепт</button>
+        </div>
+        <table class="table" id="recipeTable">
+          <thead><tr><th>Название</th><th>Профессия</th><th>Материалы</th><th class="num">Крафт</th><th class="num">Себестоимость</th><th class="num">Цена продажи</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ===== Материалы ===== -->
+    <section class="view" id="view-items">
+      <div class="card">
+        <div class="card-head">
+          <h2>Материалы</h2>
+          <button class="btn primary" id="btnAddItem">+ Добавить материал</button>
+        </div>
+        <table class="table" id="itemTable">
+          <thead><tr><th>Название</th><th>Ед. изм.</th><th class="num">Цена закупки, $</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ===== Настройки ===== -->
+    <section class="view" id="view-settings">
+      <div class="card settings-card">
+        <h2>Настройки</h2>
+
+        <label class="field-label">Название денежной единицы</label>
+        <input type="text" id="setCurrencyName" maxlength="10" placeholder="$" />
+
+        <label class="field-label">Расположение</label>
+        <div class="pos-options">
+          <label><input type="radio" name="currencyPos" value="prefix" checked /> Перед суммой — <span id="posPreviewPrefix">$ 1 234</span></label>
+          <label><input type="radio" name="currencyPos" value="suffix" /> После суммы — <span id="posPreviewSuffix">1 234 $</span></label>
+        </div>
+
+        <label class="field-label">Целевая маржа, %</label>
+        <input type="number" id="setTargetMargin" min="0" max="100" step="any" placeholder="30" />
+
+        <label class="field-label">Стоимость работы за 1 секунду крафта</label>
+        <input type="number" id="setWorkRate" min="0" step="any" placeholder="пусто — не учитывать" />
+
+        <p class="settings-note">Изменения применяются сразу во всех таблицах и калькуляторе.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===== Модальные окна ===== -->
+  <dialog id="dlgProfession">
+    <form id="frmProfession" method="dialog">
+      <h3 id="dlgProfTitle">Профессия</h3>
+      <input type="hidden" name="id" />
+      <label class="field-label">Название профессии</label>
+      <input type="text" name="name" required maxlength="60" />
+      <div class="dlg-actions">
+        <button value="cancel" formnovalidate class="btn ghost">Отмена</button>
+        <button value="ok" class="btn primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgItem">
+    <form id="frmItem" method="dialog">
+      <h3 id="dlgItemTitle">Материал</h3>
+      <input type="hidden" name="id" />
+      <label class="field-label">Название</label>
+      <input type="text" name="name" required maxlength="60" />
+      <div class="row-2">
+        <div>
+          <label class="field-label">Единица измерения</label>
+          <select name="unit">
+            <option value="шт.">шт.</option>
+            <option value="кг.">кг.</option>
+            <option value="л.">л.</option>
+            <option value="м.">м.</option>
+            <option value="уп.">уп.</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" id="lblItemPrice">Цена закупки, $</label>
+          <input type="number" name="price" min="0" step="any" required />
+        </div>
+      </div>
+      <div class="dlg-actions">
+        <button value="cancel" formnovalidate class="btn ghost">Отмена</button>
+        <button value="ok" class="btn primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlgRecipe">
+    <form id="frmRecipe" method="dialog">
+      <h3 id="dlgRecipeTitle">Рецепт</h3>
+      <input type="hidden" name="id" />
+      <label class="field-label">Название рецепта (продукт)</label>
+      <input type="text" name="name" required maxlength="60" />
+      <div class="row-2">
+        <div>
+          <label class="field-label">Профессия</label>
+          <select name="professionId" id="dlgRecipeProf"></select>
+        </div>
+        <div>
+          <label class="field-label" id="lblSellPrice">Цена продажи 1 шт., $</label>
+          <input type="number" name="sellPrice" min="0" step="any" required />
+        </div>
+      </div>
+      <div class="row-2">
+        <div>
+          <label class="field-label">Выход продукции за 1 цикл</label>
+          <input type="number" name="outputQty" min="0.01" step="any" placeholder="1" />
+        </div>
+        <div>
+          <label class="field-label">Время крафта, сек</label>
+          <input type="number" name="craftTimeSec" min="0" step="any" placeholder="не задано" />
+        </div>
+      </div>
+      <label class="field-label">Материалы за 1 цикл крафта</label>
+      <table class="table editor-table">
+        <thead><tr><th>Материал</th><th class="num">Кол-во</th><th></th></tr></thead>
+        <tbody id="recipeIngBody"></tbody>
+      </table>
+      <div class="row-add">
+        <select id="newIngItem"></select>
+        <input type="number" id="newIngQty" min="0.01" step="any" placeholder="Кол-во" />
+        <button type="button" class="btn primary" id="btnAddIng">Добавить материал</button>
+      </div>
+      <div class="dlg-actions">
+        <button value="cancel" formnovalidate class="btn ghost">Отмена</button>
+        <button value="ok" class="btn primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
