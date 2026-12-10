@@ -961,5 +961,21 @@ function renderAll() {
   renderSettings();
 }
 
+/* --- Бутстрап из файла в репозитории (GitHub Pages и другой статический хостинг) --- */
+
+async function bootstrapFromRepoData() {
+  // если в браузере уже есть сохранение — не трогаем его
+  if (localStorage.getItem(STORAGE_KEY)) return;
+  try {
+    const resp = await fetch("data/redzcalc-data.json", { cache: "no-cache" });
+    if (!resp.ok) return;
+    const parsed = JSON.parse(await resp.text());
+    if (!Array.isArray(parsed.items) || !Array.isArray(parsed.professions) || !Array.isArray(parsed.recipes)) return;
+    if (fileHandle) return; // файл подключён — данные придут из initFileStorage
+    adoptFileData(withSettings(parsed), "Данные загружены из файла");
+  } catch (_) { /* нет файла или сети — остаёмся на дефолтах */ }
+}
+
 renderAll();
 initFileStorage(); // асинхронно читаем подключённый файл данных (если есть)
+bootstrapFromRepoData(); // fallback: данные из data/redzcalc-data.json
